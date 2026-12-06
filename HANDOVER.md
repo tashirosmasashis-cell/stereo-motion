@@ -18,7 +18,7 @@
 - **1行で入れる**：`npx -y github:tashirosmasashis-cell/stereo-motion add`＝その PC の Claude Code・Codex・Antigravity に登録（2回目は「もう入っています」）。
 
 ## 仕様
-- **コード**：`C:\dev\personal\stereo-motion`（GitHub 公開 `tashirosmasashis-cell/stereo-motion`・main に push で GitHub Pages へ自動）。使う所＝https://tashirosmasashis-cell.github.io/stereo-motion/ ・個人サイト https://zunda.tsutsumicommunity.org/stereo/ （埋め込み）。
+- **コード**：`C:\dev\ずんだ工房\工房\動画\stereo-motion`（GitHub 公開 `tashirosmasashis-cell/stereo-motion`・main に push で GitHub Pages へ自動）。使う所＝https://tashirosmasashis-cell.github.io/stereo-motion/ ・個人サイト https://zunda.tsutsumicommunity.org/stereo/ （埋め込み）。
 - **AI の口**：MCP `stereo-motion`（`make_stereo_video`・`list_motions`）・HTTP API `127.0.0.1:47232`（`/v1/tools`・`/openapi.json`・Origin 付き・JSON 以外は断る）。説明書＝`docs/`。
 - **組み立て**：組み立てた画面 `dist` を倉庫に入れている（画面を直したら `npm run build:page` してから保存）。transformers.js と Mediabunny は devDependencies。
 - **要る物**：Node.js 22.12 以上（puppeteer-core の条件）・ffmpeg（無ければコマを作る前に入れ方を返す）。
@@ -37,5 +37,5 @@
 
 ## 人と置き場
 - 決めるのは原さん。作るのは澪。使うのは動画を作る人（原さんの動画・ほかの AI）。
-- コード＝`C:\dev\personal\stereo-motion`。見本の絵＝ざっくりラーニング ep005 の場面5（原さんの TensorArt の絵）。
+- コード＝`C:\dev\ずんだ工房\工房\動画\stereo-motion`。見本の絵＝ざっくりラーニング ep005 の場面5（原さんの TensorArt の絵）。
 - 古い経緯＝`.handover/CHANGELOG.md` と git の履歴（元にした現在地の写しは 2026-11-23 の段8 で消した・中身は git の履歴で読める）。
