@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { TOOLS } from './tools.mjs';
 import { close } from './core.mjs';
 
-const server = new McpServer({ name: 'stereo-motion', version: '2.0.0' });
+const server = new McpServer({ name: 'stereo-motion', version: '2.1.0' });
 
 // 道具の定義は tools.mjs に1か所（HTTP の API と共通）
 for (const t of TOOLS) {

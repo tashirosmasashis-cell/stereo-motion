@@ -18,7 +18,7 @@ const openapi = () => ({
   openapi: '3.1.0',
   info: {
     title: 'stereo-motion API',
-    version: '2.0.0',
+    version: '2.1.0',
     description: 'Local API (127.0.0.1 only). Same tools, names, arguments and results as the MCP server. Makes transparent stereoscopic video material from images. See docs/FOR-AI.md.',
   },
   servers: [{ url: `http://127.0.0.1:${PORT}` }],
