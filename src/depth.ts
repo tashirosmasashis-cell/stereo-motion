@@ -23,6 +23,14 @@ export type Prepared = {
   bgColor: Uint8ClampedArray; // 手前の物を取り除いて背景で埋めた色（RGBA・下ごしらえの大きさ）
   focus: number; // 真ん中あたりの深さ（回る軸のはじめの値）
   hasAlpha: boolean; // 透明な所がある絵（透過PNGなど）＝透明のまま立体視にする
+  // 背景と人物を別々に入れた時の人物（手前の層）。背景（上の color・depth…）を描いてから、人物を自分の奥行きで重ねる
+  front?: Front;
+};
+
+/** 手前の層（切り抜いた人物）：色は透明度つき・奥行きは人物の外まで途切れずに伸ばした物（ふちに崖を作らない） */
+export type Front = {
+  color: ImageBitmap; // 透明度を掛けた色（元の大きさ）
+  depth: Float32Array; // 0..1（下ごしらえの大きさ）
 };
 
 type Estimator = (img: RawImage) => Promise<{ depth: RawImage }>;
@@ -47,13 +55,18 @@ export function loadModel(onProgress?: (msg: string) => void): Promise<Estimator
   return estimator;
 }
 
-export async function prepare(file: Blob, name: string, onProgress?: (msg: string) => void): Promise<Prepared> {
+/** 絵を読み、下ごしらえの大きさの RGBA を作る。size を渡すとその大きさ（背景と人物を同じ大きさにそろえる） */
+async function readImage(file: Blob, size?: { width: number; height: number; workW: number; workH: number }) {
   // 色は「透明度を掛けた色」で読む（ふちに黒い・白い縁取りが出ない）
-  const color = await createImageBitmap(file, { premultiplyAlpha: 'premultiply' });
+  let color = await createImageBitmap(file, { premultiplyAlpha: 'premultiply' });
+  if (size && (color.width !== size.width || color.height !== size.height)) {
+    const big = await createImageBitmap(file, { premultiplyAlpha: 'premultiply', resizeWidth: size.width, resizeHeight: size.height, resizeQuality: 'high' });
+    color.close();
+    color = big;
+  }
   const width = color.width, height = color.height;
   const scale = Math.min(1, WORK / Math.max(width, height));
-  const workW = Math.max(16, Math.round(width * scale)), workH = Math.max(16, Math.round(height * scale));
-
+  const workW = size?.workW ?? Math.max(16, Math.round(width * scale)), workH = size?.workH ?? Math.max(16, Math.round(height * scale));
   // OffscreenCanvas が無いブラウザ（古めの Safari など）でも動くように、ふつうの canvas を使う
   const cv = document.createElement('canvas');
   cv.width = workW;
@@ -61,6 +74,26 @@ export async function prepare(file: Blob, name: string, onProgress?: (msg: strin
   const ctx = cv.getContext('2d', { willReadFrequently: true })!;
   ctx.drawImage(color, 0, 0, workW, workH);
   const rgba = ctx.getImageData(0, 0, workW, workH).data;
+  return { color, width, height, workW, workH, rgba };
+}
+
+/** 奥行きを推し量る（0..1・1＝手前）。mask があれば、その印の所だけで 0..1 にそろえる */
+async function estimate(seen: Uint8ClampedArray, W: number, H: number, mask: Uint8Array | undefined, onProgress?: (msg: string) => void) {
+  const run = await loadModel(onProgress);
+  onProgress?.('奥行きを推し量り中');
+  const raw = new RawImage(new Uint8ClampedArray(seen), W, H, 4).rgb();
+  const { depth: dimg } = await run(raw);
+  return toFloat(dimg, W, H, mask);
+}
+
+const grayOf = (seen: Uint8ClampedArray, n: number) => {
+  const g = new Float32Array(n);
+  for (let i = 0; i < n; i++) g[i] = (seen[i * 4] * 0.299 + seen[i * 4 + 1] * 0.587 + seen[i * 4 + 2] * 0.114) / 255;
+  return g;
+};
+
+export async function prepare(file: Blob, name: string, onProgress?: (msg: string) => void): Promise<Prepared> {
+  const { color, width, height, workW, workH, rgba } = await readImage(file);
   // 透明な所がある絵か（ほんの少しの半透明は数えない）
   let clear = 0;
   for (let i = 3; i < rgba.length; i += 4) if (rgba[i] < 250) clear++;
@@ -79,15 +112,14 @@ export async function prepare(file: Blob, name: string, onProgress?: (msg: strin
     }
   }
 
-  const run = await loadModel(onProgress);
-  onProgress?.('奥行きを推し量り中');
-  const raw = new RawImage(new Uint8ClampedArray(seen), workW, workH, 4).rgb();
-  const { depth: dimg } = await run(raw);
-  const d0 = toFloat(dimg, workW, workH, hasAlpha ? opaque : undefined);
+  const d0 = await estimate(seen, workW, workH, hasAlpha ? opaque : undefined, onProgress);
+  return { name, width, height, color, workW, workH, ...shape(rgba, seen, d0, workW, workH, hasAlpha, opaque, solid, onProgress) };
+}
 
+/** 色と推し量った奥行きから、描画で使う奥行き・背景の奥行き・背景の色・回る軸を作る（1枚の絵の時も、層の背景の時も同じ） */
+function shape(rgba: Uint8ClampedArray, seen: Uint8ClampedArray, d0: Float32Array, workW: number, workH: number, hasAlpha: boolean, opaque: Uint8Array, solid: Uint8Array, onProgress?: (msg: string) => void) {
   onProgress?.('ふちを整え中');
-  const gray = new Float32Array(workW * workH);
-  for (let i = 0; i < gray.length; i++) gray[i] = (seen[i * 4] * 0.299 + seen[i * 4 + 1] * 0.587 + seen[i * 4 + 2] * 0.114) / 255;
+  const gray = grayOf(seen, workW * workH);
   const r = Math.max(2, Math.round(workW / 160));
   const guided = guidedFilter(gray, d0, workW, workH, r, 1e-4);
   normalize(guided, hasAlpha ? opaque : undefined);
@@ -114,7 +146,111 @@ export async function prepare(file: Blob, name: string, onProgress?: (msg: strin
   if (hasAlpha) for (let i = 0; i < grown.length; i++) if (!solid[i]) grown[i] = 1;
   const bgColor = pushPull(rgba, grown, workW, workH);
 
-  return { name, width, height, color, workW, workH, depth, bgDepth, bgColor, focus: centerFocus(depth, workW, workH, hasAlpha ? opaque : undefined), hasAlpha };
+  return { depth, bgDepth, bgColor, focus: centerFocus(depth, workW, workH, hasAlpha ? opaque : undefined), hasAlpha };
+}
+
+// 人物の中の凹凸の大きさ（奥行き 0..1 のうち）・人物を背景の足元より少し手前に置く分
+const RELIEF = 0.1, GAP = 0.02;
+
+/**
+ * 背景（人物を消して描き足した絵・不透明）と人物（切り抜いた透過の絵）の2枚から下ごしらえする。
+ * - 背景は背景だけで奥行きを推し量る（人物のこぶも穴も無い）。
+ * - 人物は「背景に重ねた絵」で推し量った奥行きから、人物の中の凹凸だけを取り、足元（人物のいちばん下）を
+ *   そこの背景の奥行きにそろえて置く＝背景から急に飛び出す崖にも、板のようにもならない。
+ * - 人物の奥行きは人物の外まで途切れずに伸ばす＝ふちに崖ができない（ふちの1点が引き伸ばされない）。
+ */
+export async function prepareLayers(backFile: Blob, personFile: Blob, name: string, onProgress?: (msg: string) => void): Promise<Prepared> {
+  onProgress?.('背景を読み中');
+  const back = await readImage(backFile);
+  const { width, height, workW: W, workH: H } = back;
+  const person = await readImage(personFile, { width, height, workW: W, workH: H });
+  const n = W * H;
+  const brgba = back.rgba, prgba = person.rgba;
+  // 背景は不透明として扱う（万一透明があれば灰色を敷く）
+  const bseen = new Uint8ClampedArray(brgba);
+  for (let i = 0; i < n; i++) {
+    const a = brgba[i * 4 + 3] / 255;
+    for (let c = 0; c < 3; c++) bseen[i * 4 + c] = brgba[i * 4 + c] * a + 128 * (1 - a);
+    bseen[i * 4 + 3] = 255;
+  }
+  // 人物を背景に重ねた絵（元の絵と同じ見え方）
+  const alpha = new Float32Array(n);
+  const seen = new Uint8ClampedArray(n * 4);
+  for (let i = 0; i < n; i++) {
+    const a = prgba[i * 4 + 3] / 255;
+    alpha[i] = a;
+    for (let c = 0; c < 3; c++) seen[i * 4 + c] = prgba[i * 4 + c] * a + bseen[i * 4 + c] * (1 - a);
+    seen[i * 4 + 3] = 255;
+  }
+  const inside = new Uint8Array(n);
+  let count = 0;
+  for (let i = 0; i < n; i++) if (alpha[i] >= 0.5) { inside[i] = 1; count++; }
+  if (count < n * 0.002) throw new Error('人物の絵に人物（透明でない所）が見つかりません');
+
+  onProgress?.('背景の奥行きを推し量り中');
+  const dBack = await estimate(bseen, W, H, undefined, onProgress);
+  const all = new Uint8Array(n).fill(1);
+  const backShape = shape(bseen, bseen, dBack, W, H, false, all, all, onProgress);
+
+  onProgress?.('人物の奥行きを推し量り中');
+  const dAll = await estimate(seen, W, H, undefined, onProgress);
+  // 人物の中の凹凸：人物の中の値の広がり（5〜95%）で割って RELIEF に収める
+  const vals: number[] = [];
+  for (let i = 0; i < n; i++) if (inside[i]) vals.push(dAll[i]);
+  vals.sort((a, b) => a - b);
+  const q = (p: number) => vals[Math.min(vals.length - 1, Math.floor(vals.length * p))];
+  const spread = Math.max(0.05, q(0.95) - q(0.05));
+  // 足元＝人物のいちばん下の帯（高さの 3%）。そこの背景の奥行きと、人物の凹凸の値
+  let yLow = 0;
+  for (let y = H - 1; y >= 0 && !yLow; y--) for (let x = 0; x < W; x++) if (inside[y * W + x]) { yLow = y; break; }
+  const band = Math.max(2, Math.round(H * 0.03));
+  const footBack: number[] = [], footRel: number[] = [];
+  for (let y = Math.max(0, yLow - band); y <= yLow; y++)
+    for (let x = 0; x < W; x++) { const i = y * W + x; if (inside[i]) { footBack.push(backShape.depth[i]); footRel.push(dAll[i]); } }
+  const med = (a: number[]) => { const s = [...a].sort((p, r) => p - r); return s.length ? s[Math.floor(s.length / 2)] : 0; };
+  const base = med(footBack) + GAP, relFoot = med(footRel);
+  const fd = new Float32Array(n);
+  for (let i = 0; i < n; i++) fd[i] = Math.min(1, Math.max(0, base + ((dAll[i] - relFoot) / spread) * RELIEF));
+  // 人物の色の境目に沿って整え、人物の外へ途切れずに伸ばし、なだらかにする
+  const gray = grayOf(seen, n);
+  const guided = guidedFilter(gray, fd, W, H, Math.max(2, Math.round(W / 160)), 1e-4);
+  const filled = fillFloat(guided, inside, W, H);
+  const soft = boxBlur(filled, W, H, Math.max(2, Math.round(W / 200)));
+  // 背景より奥へは置かない（人物が背景の向こうへ沈んで見えない）
+  for (let i = 0; i < n; i++) if (alpha[i] > 0) soft[i] = Math.min(1, Math.max(soft[i], backShape.bgDepth[i]));
+
+  // 回る軸＝人物の深さ（人物のまわりを回る）
+  const pd: number[] = [];
+  for (let i = 0; i < n; i++) if (inside[i]) pd.push(soft[i]);
+  const focus = med(pd);
+  return { name, width, height, color: back.color, workW: W, workH: H, ...backShape, focus, hasAlpha: false, front: { color: person.color, depth: soft } };
+}
+
+/** 印の無い所の値を、印のある所の値で埋める（ピラミッドで縮めて広げる＝どれだけ離れていても途切れない） */
+function fillFloat(v: Float32Array, known: Uint8Array, W: number, H: number): Float32Array {
+  type L = { w: number; h: number; c: Float32Array; a: Float32Array };
+  const lv: L[] = [];
+  const c0 = new Float32Array(W * H), a0 = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) { a0[i] = known[i] ? 1 : 0; c0[i] = known[i] ? v[i] : 0; }
+  lv.push({ w: W, h: H, c: c0, a: a0 });
+  while (lv[lv.length - 1].w > 1 || lv[lv.length - 1].h > 1) {
+    const p = lv[lv.length - 1];
+    const w = Math.max(1, Math.ceil(p.w / 2)), h = Math.max(1, Math.ceil(p.h / 2));
+    const c = new Float32Array(w * h), a = new Float32Array(w * h);
+    for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) { const s = y * p.w + x, d = (y >> 1) * w + (x >> 1); a[d] += p.a[s]; c[d] += p.c[s]; }
+    lv.push({ w, h, c, a });
+  }
+  for (let l = lv.length - 2; l >= 0; l--) {
+    const f = lv[l], g = lv[l + 1];
+    for (let y = 0; y < f.h; y++) for (let x = 0; x < f.w; x++) {
+      const s = y * f.w + x, d = (y >> 1) * g.w + (x >> 1);
+      const k = Math.min(1, f.a[s]);
+      const mine = f.a[s] > 0 ? f.c[s] / f.a[s] : 0, up = g.a[d] > 0 ? g.c[d] / g.a[d] : 0;
+      f.c[s] = mine * k + up * (1 - k);
+      f.a[s] = 1;
+    }
+  }
+  return lv[0].c;
 }
 
 function toFloat(img: RawImage, W: number, H: number, mask?: Uint8Array): Float32Array {

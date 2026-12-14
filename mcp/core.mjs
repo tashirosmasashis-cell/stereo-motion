@@ -92,11 +92,14 @@ const dataUrl = (file) => {
 export async function makeVideo(o) {
   const { page, logs } = await session();
   const log = o.onLog || (() => {});
-  const f = o.image;
-  if (!f || !fs.existsSync(f)) throw new Error(`絵がありません：${f}`);
+  // layers＝{ back: 人物を消した背景（不透明）, person: 切り抜いた人物（透過）}。2枚の層で描く（人物のふちに段差・にじみが出ない）
+  const lay = o.layers;
+  const f = lay ? lay.back : o.image;
+  for (const g of lay ? [lay.back, lay.person] : [f]) if (!g || !fs.existsSync(g)) throw new Error(`絵がありません：${g}`);
   await page.evaluate(() => window.stereoMotion.clear());
-  log(`下ごしらえ：${path.basename(f)}`);
-  await page.evaluate((d, n) => window.stereoMotion.addImage(d, n), dataUrl(f), path.basename(f));
+  log(`下ごしらえ：${path.basename(f)}${lay ? `＋${path.basename(lay.person)}（背景と人物）` : ''}`);
+  if (lay) await page.evaluate((b, p, n) => window.stereoMotion.addLayers(b, p, n), dataUrl(lay.back), dataUrl(lay.person), path.basename(f));
+  else await page.evaluate((d, n) => window.stereoMotion.addImage(d, n), dataUrl(f), path.basename(f));
   const alpha = await page.evaluate(() => window.stereoMotion.hasAlpha());
   // 長さは「1周×周回数」でしか決まらない（必ず永久ループ）。秒で頼まれたら、いちばん近い周回数に丸める
   const want = { ...(o.settings || {}) };

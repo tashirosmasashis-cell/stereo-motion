@@ -22,7 +22,11 @@ export const TOOLS = [
       'The clip always loops seamlessly (length = whole motion cycles); make one cycle and loop it in the editor. No text, frame or background is added. ' +
       'Everything runs on this PC; images are never uploaded. Returns, per image, the output path(s), size, frame count and seconds.',
     shape: {
-      images: z.array(z.string()).min(1).describe('Absolute paths of the images (PNG/JPEG/WebP). One material file is made per image.'),
+      images: z.array(z.string()).optional().describe('Absolute paths of the images (PNG/JPEG/WebP). One material file is made per image. Give images or layers (or both).'),
+      layers: z.array(z.object({
+        back: z.string().describe('Absolute path of the background with the person removed and the hidden part painted in (opaque)'),
+        person: z.string().describe('Absolute path of the cut-out person (transparent PNG, same framing as back)'),
+      })).optional().describe('Two-layer pictures: each pair is drawn as background + cut-out person, each with its own depth, so there is no smeared step around the person. The person is placed at the depth of the background under its lowest part. Output is an MP4 (opaque).'),
       out_dir: z.string().optional().describe('Absolute folder for the output files (named <image>-<motion>.webm|mp4). Defaults to a temp folder.'),
       prores: z.boolean().optional().describe('Also write a ProRes 4444 .mov next to each transparent WebM (for video editors that cannot read WebM alpha)'),
       motion: z.enum(['sway-x', 'sway-y', 'cw', 'ccw', 'still']).optional().describe('sway-x: left-right, sway-y: up-down (default), cw: clockwise circle, ccw: counter-clockwise circle, still: no camera motion (stereo only)'),
@@ -36,12 +40,18 @@ export const TOOLS = [
       seconds: z.number().min(1).max(600).optional().describe('Approximate length instead of cycles; rounded to whole cycles so the clip still loops seamlessly'),
       fps: z.number().min(10).max(60).optional().describe('Frames per second (default 30)'),
     },
-    async run({ images, out_dir, prores, ...settings }) {
+    async run({ images = [], layers = [], out_dir, prores, ...settings }) {
+      if (!images.length && !layers.length) throw new Error('images か layers に絵を1つ以上入れてください');
       const clean = Object.fromEntries(Object.entries(settings).filter(([, v]) => v !== undefined));
       const files = [];
+      const outDir = out_dir ? path.resolve(out_dir) : undefined;
       for (const image of images) {
-        const r = await makeVideo({ image, prores, settings: clean, outDir: out_dir ? path.resolve(out_dir) : undefined });
+        const r = await makeVideo({ image, prores, settings: clean, outDir });
         files.push({ image, out: r.out, extra: r.extra, transparent: r.transparent, width: r.width, height: r.height, frames: r.frames, seconds: r.seconds, via: r.via });
+      }
+      for (const l of layers) {
+        const r = await makeVideo({ layers: l, prores, settings: clean, outDir });
+        files.push({ image: l.back, person: l.person, out: r.out, extra: r.extra, transparent: r.transparent, width: r.width, height: r.height, frames: r.frames, seconds: r.seconds, via: r.via });
       }
       return { files };
     },

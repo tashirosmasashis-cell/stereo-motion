@@ -1,11 +1,12 @@
 import './style.css';
-import { prepare, loadModel, type Prepared } from './depth';
+import { prepare, prepareLayers, loadModel, type Prepared } from './depth';
 import { Renderer, type Layer } from './render';
 import { DEFAULTS, MOTIONS, WIDTHS, clampSettings, drawFrame, totalFrames, totalSeconds, type Settings, type Frame } from './scene';
 import { encodeVideo, encodePngZip } from './export';
 
 // ---- 状態 ----
-type Item = { id: number; name: string; file: Blob; thumb: string; status: 'wait' | 'busy' | 'ok' | 'err'; error?: string; layer?: Layer };
+// person があれば、file は人物を消した背景・person は切り抜いた人物（2枚の層で描く）
+type Item = { id: number; name: string; file: Blob; person?: Blob; thumb: string; status: 'wait' | 'busy' | 'ok' | 'err'; error?: string; layer?: Layer };
 const items: Item[] = [];
 let nextId = 1;
 let selectedId = 0; // 見本に出している絵
@@ -60,6 +61,31 @@ async function addFiles(files: Iterable<Blob & { name?: string }>) {
   await processQueue();
 }
 
+/** 透明な所がある絵か（小さく描いて数える） */
+async function hasClear(f: Blob): Promise<boolean> {
+  const b = await createImageBitmap(f, { resizeWidth: 128, resizeHeight: 128 });
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 128;
+  const ctx = cv.getContext('2d', { willReadFrequently: true })!;
+  ctx.drawImage(b, 0, 0);
+  b.close();
+  const d = ctx.getImageData(0, 0, 128, 128).data;
+  let n = 0;
+  for (let i = 3; i < d.length; i += 4) if (d[i] < 250) n++;
+  return n > 128 * 128 * 0.01;
+}
+
+/** 背景と人物の2枚を1つの絵として入れる（透明のある方が人物） */
+async function addLayers(a: Blob & { name?: string }, b: Blob & { name?: string }) {
+  const [ca, cb] = await Promise.all([hasClear(a), hasClear(b)]);
+  if (ca === cb) throw new Error('2枚のうち1枚は人物を切り抜いた透過の絵、もう1枚は背景（透明の無い絵）にしてください');
+  const person = ca ? a : b, back = ca ? b : a;
+  items.push({ id: nextId++, name: back.name || `層${nextId}`, file: back, person, thumb: URL.createObjectURL(person), status: 'wait' });
+  selectedId = items[items.length - 1].id;
+  renderList();
+  await processQueue();
+}
+
 let busy: Promise<void> | null = null;
 function processQueue(): Promise<void> {
   if (busy) return busy;
@@ -70,7 +96,8 @@ function processQueue(): Promise<void> {
       it.status = 'busy';
       renderList();
       try {
-        const prep: Prepared = await prepare(it.file, it.name, (m) => status(`${it.name}：${m}`));
+        const say = (m: string) => status(`${it.name}：${m}`);
+        const prep: Prepared = it.person ? await prepareLayers(it.file, it.person, it.name, say) : await prepare(it.file, it.name, say);
         it.layer = renderer.upload(prep);
         it.status = 'ok';
         status('');
@@ -93,7 +120,7 @@ function renderList() {
   ul.innerHTML = '';
   items.forEach((it, idx) => {
     const li = document.createElement('li');
-    const st = it.status === 'ok' ? (it.layer?.prep.hasAlpha ? '準備できた（透過）' : '準備できた') : { wait: '待ち', busy: '準備中…', err: '読めない' }[it.status];
+    const st = it.status === 'ok' ? (it.layer?.prep.front ? '準備できた（背景と人物）' : it.layer?.prep.hasAlpha ? '準備できた（透過）' : '準備できた') : { wait: '待ち', busy: '準備中…', err: '読めない' }[it.status];
     li.innerHTML = `<img alt="" src="${it.thumb}"><span class="nm"></span><span class="st st-${it.status}">${st}</span>
       <button class="icon" data-a="pick" aria-label="見本に出す" ${current()?.id === it.id || it.status !== 'ok' ? 'disabled' : ''}>見る</button>
       <button class="icon" data-a="del" aria-label="外す">×</button>`;
@@ -244,6 +271,14 @@ function bindButtons() {
   ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
   drop.addEventListener('drop', (e) => { const fs = (e as DragEvent).dataTransfer?.files; if (fs) addFiles(fs); });
   window.addEventListener('paste', (e) => { const fs = e.clipboardData?.files; if (fs?.length) addFiles(fs); });
+  const lp = $<HTMLInputElement>('#layerFiles');
+  $('#pickLayers').addEventListener('click', () => lp.click());
+  lp.addEventListener('change', () => {
+    const fs = lp.files ? [...lp.files] : [];
+    lp.value = '';
+    if (fs.length !== 2) { status('背景の絵と、切り抜いた人物の絵の2枚を同時に選んでください'); return; }
+    addLayers(fs[0], fs[1]).catch((e) => status((e as Error).message));
+  });
 
   const go = $<HTMLButtonElement>('#export'), stop = $<HTMLButtonElement>('#stop');
   go.addEventListener('click', async () => {
@@ -289,6 +324,18 @@ window.stereoMotion = {
   async addImage(dataUrl: string, name = 'image') {
     const blob = await (await fetch(dataUrl)).blob();
     await addFiles([Object.assign(blob, { name })]);
+    const it = items[items.length - 1];
+    if (it.status !== 'ok') throw new Error(it.error || 'prepare failed');
+    return items.length;
+  },
+  // 背景（人物を消した絵）と人物（切り抜いた透過の絵）の2枚で1つの絵にする
+  async addLayers(backUrl: string, personUrl: string, name = 'image') {
+    const back = Object.assign(await (await fetch(backUrl)).blob(), { name });
+    const person = Object.assign(await (await fetch(personUrl)).blob(), { name: `${name}-person` });
+    items.push({ id: nextId++, name, file: back, person, thumb: URL.createObjectURL(person), status: 'wait' });
+    selectedId = items[items.length - 1].id;
+    renderList();
+    await processQueue();
     const it = items[items.length - 1];
     if (it.status !== 'ok') throw new Error(it.error || 'prepare failed');
     return items.length;

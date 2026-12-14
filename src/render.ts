@@ -17,6 +17,7 @@ uniform float uZoom;  // 端の外が見えないように少し拡大
 uniform int uSteps;
 uniform float uWall;
 uniform int uAlpha;   // 1＝透明のある絵（透明度を残して出す）
+uniform int uFront;   // 1＝手前の層（切り抜いた人物）を、背景の上に重ねて描く
 in vec2 vUv; out vec4 o;
 vec2 src(vec2 uv, float z){ return uv - uA*z - uB; }
 float march(sampler2D dep, vec2 uv, out vec2 hit){
@@ -42,6 +43,14 @@ void main(){
   vec2 uv = 0.5 + (vUv - 0.5) * uZoom;
   vec2 h;
   float z = march(uDepth, uv, h);
+  if (uFront == 1) {
+    // 手前の層：奥行きは人物の外まで途切れずに伸ばしてあるので崖が無い＝当たった所の色（透明度つき）をそのまま重ねる。
+    // ふちの半透明もそのまま残す（硬い縁にしない）
+    vec4 f = texture(uColor, h);
+    if (h.x < 0.0 || h.x > 1.0 || h.y < 0.0 || h.y > 1.0) f = vec4(0.0);
+    o = f;
+    return;
+  }
   float d = texture(uDepth, h).r;
   vec4 c;
   if (d - z > uWall) {
@@ -64,7 +73,7 @@ void main(){
 
 export type EyeShift = { ax: number; ay: number; bx: number; by: number }; // uv の単位
 
-export type Layer = { tex: { color: WebGLTexture; depth: WebGLTexture; bg: WebGLTexture; bgDepth: WebGLTexture }; prep: Prepared };
+export type Layer = { tex: { color: WebGLTexture; depth: WebGLTexture; bg: WebGLTexture; bgDepth: WebGLTexture }; front?: { color: WebGLTexture; depth: WebGLTexture }; prep: Prepared };
 
 export class Renderer {
   readonly canvas: HTMLCanvasElement | OffscreenCanvas;
@@ -91,7 +100,7 @@ export class Renderer {
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || 'link');
     this.prog = p;
     gl.useProgram(p);
-    for (const n of ['uColor', 'uDepth', 'uBg', 'uBgDepth', 'uA', 'uB', 'uZoom', 'uSteps', 'uWall', 'uAlpha']) this.u[n] = gl.getUniformLocation(p, n);
+    for (const n of ['uColor', 'uDepth', 'uBg', 'uBgDepth', 'uA', 'uB', 'uZoom', 'uSteps', 'uWall', 'uAlpha', 'uFront']) this.u[n] = gl.getUniformLocation(p, n);
     const buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -125,6 +134,7 @@ export class Renderer {
       for (let i = 0; i < a.length; i++) u[i] = Math.round(Math.min(1, Math.max(0, a[i])) * 255);
       return u;
     };
+    const fr = prep.front;
     return {
       prep,
       tex: {
@@ -133,11 +143,17 @@ export class Renderer {
         bg: this.texture((gl) => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(prep.bgColor.buffer))),
         bgDepth: this.texture((gl) => gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, W, H, 0, gl.RED, gl.UNSIGNED_BYTE, r8(prep.bgDepth))),
       },
+      front: fr && {
+        color: this.texture((gl) => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, fr.color)),
+        // 人物の奥行きは 8 ビットだと凹凸の段が見えるので、浮動小数のまま持つ
+        depth: this.texture((gl) => gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, W, H, 0, gl.RED, gl.FLOAT, fr.depth)),
+      },
     };
   }
 
   release(layer: Layer) {
     for (const t of Object.values(layer.tex)) this.gl.deleteTexture(t);
+    if (layer.front) for (const t of Object.values(layer.front)) this.gl.deleteTexture(t);
   }
 
   setSize(w: number, h: number) {
@@ -160,7 +176,21 @@ export class Renderer {
     gl.uniform1f(this.u.uZoom, zoom);
     gl.uniform1i(this.u.uSteps, steps);
     gl.uniform1i(this.u.uAlpha, layer.prep.hasAlpha ? 1 : 0);
+    gl.uniform1i(this.u.uFront, 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (layer.front) {
+      // 手前の層（人物）を、同じずれ・同じ拡大で、自分の奥行きをたどって重ねる（透明度を掛けた色どうしの重ね方）
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, layer.front.color);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, layer.front.depth);
+      gl.uniform1i(this.u.uFront, 1);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.disable(gl.BLEND);
+      gl.uniform1i(this.u.uFront, 0);
+    }
   }
 
   clear() {
