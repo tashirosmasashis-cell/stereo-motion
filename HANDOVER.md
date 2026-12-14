@@ -1,7 +1,7 @@
 # 立体視 の HANDOVER
 
 ## ⚡ いま
-> ▶ **次の一手（2026-12-14）**：「背景と人物の2枚の層」で描く入口を作った（手元に commit 済み・**GitHub へはまだ出していない**＝出すと公開ページに出るので原さんの「いいよ」の後）。視力回復の動画は `zakkuri-learning-studio/scripts/layers.mjs`（Nano Banana 3 で分ける）→ `four.mjs take` が使う。HEADSHOT の3枚で「今｜新しい（強さ 6・8）」の見比べを原さんに出した＝原さんの答え待ち（強さ・過去の回を作り直すか）。プラン＝`.handover/plans/2026-12-14-1750-立体視を背景と人物の2枚の層で作る（Nano_Banana_3）.md`。
+> ▶ **次の一手（2026-12-14 19:00）**：「背景と人物の2枚の層」を原さんが正式に採用（「新しい立体視政策を正式に採用します。HPのMCPなども全部更新しといて」）＝版 1.2.0 を GitHub（Pages）に出し、個人サイトの /stereo の説明とよくある質問も直した。視力回復の動画は `zakkuri-learning-studio/scripts/layers.mjs`（Nano Banana 3 で分ける）→ `four.mjs take` が使う。予約中の視力回復（You&合図 12/17・HEADSHOT 12/22）を作り直して `four-ch/four.mjs replace eye <回>` で差し替える所。立体の強さは今までと同じ 6。
 
 ## 工程表
 （DB にあります。PC：npm run todo:book -- 立体視 ／ 雫：select todo_book('zunda','立体視')）
