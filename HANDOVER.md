@@ -1,7 +1,7 @@
 # 立体視 の HANDOVER
 
 ## ⚡ いま
-> ▶ **次の一手（2026-12-14 19:00）**：「背景と人物の2枚の層」を原さんが正式に採用（「新しい立体視政策を正式に採用します。HPのMCPなども全部更新しといて」）＝版 1.2.0 を GitHub（Pages）に出し、個人サイトの /stereo の説明とよくある質問も直した。視力回復の動画は `zakkuri-learning-studio/scripts/layers.mjs`（Nano Banana 3 で分ける）→ `four.mjs take` が使う。予約中の視力回復（You&合図 12/17・HEADSHOT 12/22）を作り直して `four-ch/four.mjs replace eye <回>` で差し替える所。立体の強さは今までと同じ 6。
+> ▶ **次の一手（2026-12-14 19:00）**：「背景と人物の2枚の層」を原さんが正式に採用（「新しい立体視政策を正式に採用します。HPのMCPなども全部更新しといて」）＝版 1.2.0 を GitHub（Pages）に出し、個人サイトの /stereo の説明とよくある質問も直した。視力回復の動画は `zakkuri-learning-studio/scripts/layers.mjs`（Nano Banana 3 で分ける）→ `four.mjs take` が使う。HEADSHOT（12/22 21:00）は新しい動画に差し替え済み（TikTok の一覧で1件だけと確かめた・2026-12-14 22:15）。You&合図（12/17 12:00）は12枚のうち 04・08・09・10・11 の5枚が Flow の今日の枠切れで分けられていない＝枠が戻ったら `zakkuri: node scripts/four.mjs take "<回>"`（残りだけ頼む）→ `render <回> eye` → `mix <回>` → コマを見る → `four-ch: node four.mjs replace eye 2026-12-11-You&合図`。立体の強さは今までと同じ 6。
 
 ## 工程表
 （DB にあります。PC：npm run todo:book -- 立体視 ／ 雫：select todo_book('zunda','立体視')）
